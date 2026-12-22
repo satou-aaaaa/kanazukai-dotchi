@@ -152,13 +152,39 @@
   }
   const keyOf = (P) => `${P.kind}:${P.q}:${P.opts.slice().sort().join("/")}`;
 
-  function dailyTags(date) {
+  // 2026-12-25 から：今日の5問・上級は、前の日々に出た種類を避ける（毎日遊ぶ人が「昨日もやった」と感じない。前の日々は書き換えない）
+  const FRESH_FROM = "2026-12-25", DAY = 864e5, KEEP = [0, 0, 0], KEEP_H = 2; // KEEP[lv]＝今日の問題で避ける前の日数・KEEP_H＝上級で避ける前の日数
+  const dnum = (d) => Math.floor(Date.parse(d + "T00:00:00Z") / DAY), dstr = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+  function oldKinds(date) {
     const R = rng(seedOf("day:" + date)), e = pickN(R, kindsOf(0), 2), n = pickN(R, kindsOf(1), 2), h = pickN(R, kindsOf(2), 1);
-    return [...e, ...n, ...h].map((id, i) => `${id}|${date}:d${i}`);
+    const R2 = rng(seedOf("hard:" + date)), hh = pickN(R2, kindsOf(2).filter((x) => x !== h[0]), 3);
+    return { e, n, h, hh };
+  }
+  // 避けたうえで足りなければ、避ける種類からも選ぶ（種類が少ないとき）
+  function pickFresh(R, all, n, avoid) {
+    const pool = all.filter((x) => !avoid.has(x));
+    return pool.length >= n ? pickN(R, pool, n) : [...pool, ...pickN(R, all.filter((x) => avoid.has(x)), n - pool.length)];
+  }
+  const PLAN = new Map(); // 日付 → 5問・上級の種類（FRESH_FROM 以降を前から順に作る）
+  function planOf(date) {
+    const t = dnum(date);
+    if (t < dnum(FRESH_FROM)) return oldKinds(date);
+    for (let x = dnum(FRESH_FROM); x <= t; x++) {
+      const ds = dstr(x); if (PLAN.has(ds)) continue;
+      const back = (hard, k) => { const s = new Set(); for (let i = 1; i <= k; i++) { const p = PLAN.get(dstr(x - i)) || oldKinds(dstr(x - i)); (hard ? p.hh : [...p.e, ...p.n, ...p.h]).forEach((id) => s.add(id)); } return s; };
+      const R = rng(seedOf("day:" + ds));
+      const e = pickFresh(R, kindsOf(0), 2, back(false, KEEP[0])), n = pickFresh(R, kindsOf(1), 2, back(false, KEEP[1])), h = pickFresh(R, kindsOf(2), 1, back(false, KEEP[2]));
+      const avoidH = back(true, KEEP_H); avoidH.add(h[0]);
+      PLAN.set(ds, { e, n, h, hh: pickFresh(rng(seedOf("hard:" + ds)), kindsOf(2), 3, avoidH) });
+    }
+    return PLAN.get(date);
+  }
+  function dailyTags(date) {
+    const p = planOf(date);
+    return [...p.e, ...p.n, ...p.h].map((id, i) => `${id}|${date}:d${i}`);
   }
   function hardTags(date) {
-    const dh = dailyTags(date)[4].split("|")[0], R = rng(seedOf("hard:" + date)), h = pickN(R, kindsOf(2).filter((x) => x !== dh), 3);
-    return h.map((id, i) => `${id}|${date}:h${i}`);
+    return planOf(date).hh.map((id, i) => `${id}|${date}:h${i}`);
   }
 
   const KNZ = { KINDS, BY, GROUPS, GRP_OF, GRP_WHY, LV, SRC, MEDIA, kindsOf, seedOf, rng, make, keyOf, dailyTags, hardTags, pickN };
